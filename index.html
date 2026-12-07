@@ -1,18 +1,16 @@
 
 <!DOCTYPE html>
 <html lang="pt-BR">
-
 <head>
-
   <meta charset="UTF-8">
-
   <meta name="viewport"
         content="width=device-width, initial-scale=1">
 
-  <title>Moana & Danilo | Teste de câmera</title>
+  <title>Moana & Danilo | Leitor de QR Codes</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 
   <style>
-
     * {
       box-sizing: border-box;
     }
@@ -43,11 +41,12 @@
       font-size: 14px;
       letter-spacing: 3px;
       color: #858585;
+      margin-bottom: 32px;
     }
 
     h2 {
       font-size: 23px;
-      margin: 30px 0 20px;
+      margin-bottom: 24px;
     }
 
     button {
@@ -55,7 +54,7 @@
       padding: 18px;
       margin-bottom: 12px;
       border: none;
-      border-radius: 8px;
+      border-radius: 10px;
       background: #858585;
       color: white;
       font-size: 16px;
@@ -67,215 +66,352 @@
       cursor: default;
     }
 
-    video {
-      display: block;
+    .camera {
+      position: relative;
       width: 100%;
       aspect-ratio: 4 / 3;
+      background: #222;
+      border-radius: 14px;
+      overflow: hidden;
+      margin-top: 15px;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
       object-fit: cover;
-      background: #222222;
-      border-radius: 12px;
-      margin-top: 16px;
+    }
+
+    .moldura {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 65%;
+      aspect-ratio: 1;
+      transform: translate(-50%, -50%);
+      border: 3px solid white;
+      border-radius: 18px;
+      pointer-events: none;
     }
 
     #mensagem {
-      margin-top: 24px;
-      font-size: 16px;
+      margin: 24px 0;
       line-height: 1.6;
-      white-space: pre-wrap;
+      font-size: 16px;
+    }
+
+    #resultado {
+      display: none;
+      background: white;
+      border: 1px solid #ccc;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    #conteudo {
       overflow-wrap: anywhere;
+      font-size: 13px;
+      line-height: 1.6;
     }
 
-    .rodape {
-      margin-top: 32px;
-      font-size: 12px;
-      color: #858585;
+    .sucesso {
+      color: #39744e;
+      font-weight: bold;
     }
 
+    .erro {
+      color: #a33b3b;
+    }
+
+    canvas {
+      display: none;
+    }
   </style>
-
 </head>
 
 <body>
 
-  <main class="container">
+<div class="container">
 
-    <div class="nomes">Moana &amp; Danilo</div>
+  <div class="nomes">Moana &amp; Danilo</div>
+  <div class="data">01.05.2027</div>
 
-    <div class="data">01.05.2027</div>
+  <h2>Leitor de QR Codes</h2>
 
-    <h2>Teste de acesso à câmera</h2>
+  <button id="btnAbrir">
+    INICIAR LEITURA
+  </button>
 
-    <button id="btnAbrir">
-      ABRIR CÂMERA
+  <button id="btnFechar" disabled>
+    FECHAR CÂMERA
+  </button>
+
+  <div class="camera">
+    <video id="video" autoplay muted playsinline></video>
+    <div class="moldura"></div>
+  </div>
+
+  <canvas id="canvas"></canvas>
+
+  <div id="mensagem" aria-live="polite">
+    Clique em iniciar leitura.
+  </div>
+
+  <div id="resultado">
+
+    <p class="sucesso">
+      QR CODE IDENTIFICADO!
+    </p>
+
+    <p id="conteudo"></p>
+
+    <button id="btnProximo">
+      LER PRÓXIMO QR CODE
     </button>
 
-    <button id="btnFechar" disabled>
-      FECHAR CÂMERA
-    </button>
+  </div>
 
-    <video
-      id="video"
-      autoplay
-      muted
-      playsinline>
-    </video>
+</div>
 
-    <div id="mensagem" role="status" aria-live="polite">
-      Aguardando abertura da câmera.
-    </div>
+<script>
 
-    <div class="rodape">
-      Ambiente temporário de teste
-    </div>
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
 
-  </main>
+  const ctx = canvas.getContext(
+    "2d",
+    { willReadFrequently: true }
+  );
 
-  <script>
+  const mensagem = document.getElementById("mensagem");
+  const resultado = document.getElementById("resultado");
+  const conteudo = document.getElementById("conteudo");
 
-    let stream = null;
-    let tentativa = 0;
+  const btnAbrir = document.getElementById("btnAbrir");
+  const btnFechar = document.getElementById("btnFechar");
+  const btnProximo = document.getElementById("btnProximo");
 
-    const video =
-      document.getElementById("video");
+  let stream = null;
+  let lendo = false;
+  let frameId = null;
+  let ultimoFrame = 0;
+  let geracao = 0;
 
-    const mensagem =
-      document.getElementById("mensagem");
+  btnAbrir.addEventListener("click", abrirCamera);
+  btnFechar.addEventListener("click", fecharCamera);
+  btnProximo.addEventListener("click", proximoQRCode);
 
-    const btnAbrir =
-      document.getElementById("btnAbrir");
+  async function abrirCamera() {
 
-    const btnFechar =
-      document.getElementById("btnFechar");
+    if (stream) return;
 
-    async function abrirCamera() {
+    if (typeof jsQR !== "function") {
+      mensagem.textContent =
+        "Não foi possível carregar a biblioteca de leitura.";
+      mensagem.className = "erro";
+      return;
+    }
 
-      const atual = ++tentativa;
+    const tentativa = ++geracao;
+
+    try {
 
       btnAbrir.disabled = true;
+      resultado.style.display = "none";
+      conteudo.textContent = "";
+
+      mensagem.className = "";
+      mensagem.textContent = "Abrindo câmera...";
+
+      const novaStream =
+        await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+
+      if (tentativa !== geracao) {
+        novaStream.getTracks().forEach(t => t.stop());
+        return;
+      }
+
+      stream = novaStream;
+      video.srcObject = stream;
+
+      await video.play();
+
+      if (tentativa !== geracao) return;
+
       btnFechar.disabled = false;
 
-      mensagem.style.color = "#484848";
       mensagem.textContent =
-        "Solicitando acesso à câmera...";
+        "Posicione o QR Code dentro da moldura.";
 
-      try {
+      lendo = true;
+      ultimoFrame = 0;
 
-        if (!window.isSecureContext) {
-          throw new Error(
-            "A página não está em um contexto HTTPS seguro."
-          );
+      frameId = requestAnimationFrame(lerQRCode);
+
+    } catch (erro) {
+
+      if (tentativa !== geracao) return;
+
+      fecharCamera();
+
+      mensagem.className = "erro";
+
+      mensagem.textContent =
+        "Erro ao abrir câmera: " +
+        erro.name + " — " + erro.message;
+
+    }
+
+  }
+
+  function lerQRCode(tempo) {
+
+    if (!lendo || !stream) return;
+
+    if (
+      video.readyState >= 2 &&
+      video.videoWidth > 0 &&
+      tempo - ultimoFrame >= 120
+    ) {
+
+      ultimoFrame = tempo;
+
+      const escala = Math.min(
+        1,
+        960 / video.videoWidth
+      );
+
+      canvas.width =
+        Math.round(video.videoWidth * escala);
+
+      canvas.height =
+        Math.round(video.videoHeight * escala);
+
+      ctx.drawImage(
+        video,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+
+      const imagem = ctx.getImageData(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+
+      const codigo = jsQR(
+        imagem.data,
+        imagem.width,
+        imagem.height,
+        {
+          inversionAttempts: "attemptBoth"
         }
+      );
 
-        if (
-          !navigator.mediaDevices ||
-          !navigator.mediaDevices.getUserMedia
-        ) {
-          throw new Error(
-            "Este navegador não disponibiliza acesso à câmera."
-          );
-        }
+      if (codigo && codigo.data) {
 
-        const novaStream =
-          await navigator.mediaDevices.getUserMedia({
+        lendo = false;
+        frameId = null;
 
-            audio: false,
+        mostrarResultado(codigo.data);
 
-            video: {
-              facingMode: {
-                ideal: "environment"
-              },
-              width: {
-                ideal: 1280
-              },
-              height: {
-                ideal: 720
-              }
-            }
-
-          });
-
-        if (atual !== tentativa) {
-          novaStream.getTracks().forEach(
-            track => track.stop()
-          );
-          return;
-        }
-
-        stream = novaStream;
-
-        video.srcObject = stream;
-
-        await video.play();
-
-        if (atual !== tentativa) return;
-
-        mensagem.style.color = "#287a46";
-
-        mensagem.textContent =
-          "SUCESSO!\n\n" +
-          "Câmera aberta corretamente.\n" +
-          "Transmissão de imagem em tempo real.";
-
-      } catch (erro) {
-
-        if (atual !== tentativa) return;
-
-        fecharCamera();
-
-        mensagem.style.color = "#a33333";
-
-        mensagem.textContent =
-          "ERRO NO ACESSO À CÂMERA\n\n" +
-          erro.name + "\n" +
-          erro.message;
+        return;
 
       }
 
     }
 
-    function fecharCamera() {
+    frameId = requestAnimationFrame(lerQRCode);
 
-      tentativa++;
+  }
 
-      if (stream) {
+  function mostrarResultado(valor) {
 
-        stream.getTracks().forEach(
-          track => track.stop()
-        );
+    mensagem.className = "sucesso";
+    mensagem.textContent =
+      "Leitura realizada com sucesso!";
 
-        stream = null;
+    conteudo.textContent = valor;
 
-      }
+    resultado.style.display = "block";
 
-      video.srcObject = null;
+  }
 
-      btnAbrir.disabled = false;
-      btnFechar.disabled = true;
+  function proximoQRCode() {
 
-      mensagem.style.color = "#484848";
+    if (!stream || lendo) return;
 
-      mensagem.textContent =
-        "Câmera encerrada.";
+    resultado.style.display = "none";
+    conteudo.textContent = "";
+
+    mensagem.className = "";
+    mensagem.textContent =
+      "Posicione o próximo QR Code dentro da moldura.";
+
+    lendo = true;
+    ultimoFrame = 0;
+
+    frameId = requestAnimationFrame(lerQRCode);
+
+  }
+
+  function fecharCamera() {
+
+    geracao++;
+    lendo = false;
+
+    if (frameId !== null) {
+      cancelAnimationFrame(frameId);
+      frameId = null;
+    }
+
+    if (stream) {
+
+      stream.getTracks().forEach(track => {
+        track.stop();
+      });
+
+      stream = null;
 
     }
 
-    btnAbrir.addEventListener(
-      "click",
-      abrirCamera
-    );
+    video.srcObject = null;
 
-    btnFechar.addEventListener(
-      "click",
-      fecharCamera
-    );
+    btnAbrir.disabled = false;
+    btnFechar.disabled = true;
 
-    window.addEventListener(
-      "pagehide",
-      fecharCamera
-    );
+    resultado.style.display = "none";
+    conteudo.textContent = "";
 
-  </script>
+    mensagem.className = "";
+    mensagem.textContent = "Câmera encerrada.";
+
+  }
+
+  window.addEventListener(
+    "pagehide",
+    fecharCamera
+  );
+
+  document.addEventListener(
+    "visibilitychange",
+    function () {
+      if (document.hidden) fecharCamera();
+    }
+  );
+
+</script>
 
 </body>
-
 </html>
